@@ -2,6 +2,7 @@ import numpy as np
 import scipy.optimize
 import datetime
 from jqdata import *
+from portfolio_math import markowitz_objective
 
 def initialize(context):
     set_benchmark('000300.XSHG')
@@ -17,13 +18,11 @@ def initialize(context):
 
 def handle_data(context, data):
     currentDate = context.current_dt
-    deltaDays = (currentDate - g.lastRebalanceDate).days
-    h = history(g.lag, unit='1d', field='close', security_list=None, df=True)
-    dailyReturns = h.pct_change().dropna()
-    dailyReturns = np.array(dailyReturns)
-    r, C = getReturnCovariance(dailyReturns)
-    w = Markowitz(dailyReturns, r, C)
     if needRebalance(context):
+        h = history(g.lag, unit='1d', field='close', security_list=None, df=True)
+        dailyReturns = np.array(h.pct_change().dropna())
+        r, C = getReturnCovariance(dailyReturns)
+        w = Markowitz(dailyReturns, r, C)
         trade(context, w)
 
 def needRebalance(context):
@@ -61,15 +60,15 @@ def Markowitz(dailyReturns, r, C):
     bound = [(0.0, 1.0) for _ in range(numAsset)]
     constrain = ({'type': 'eq', 'fun': lambda w: np.sum(w) - 1.0})
     regularization_strength = 0.5
-    regularization_term = regularization_strength * np.sum(w**2)
     N = 500
     s_max = -100.0
     w_s = np.zeros(numAsset)
     for tau in [10**(5.0 * t / N - 1.0) for t in range(N)]:
-        result = scipy.optimize.minimize(objFunc, w, args=(r, C, tau, regularization_term),
+        result = scipy.optimize.minimize(objFunc, w, args=(r, C, tau, regularization_strength),
                                          method='SLSQP', constraints=constrain, bounds=bound)
+        if not result.success:
+            continue
         w_opt = result.x
-        w_opt = np.maximum(w_opt, 1.0 / numAsset)
         w_opt = w_opt / np.sum(w_opt)
         r_opt = np.dot(w_opt, r)
         C_opt = np.dot(np.dot(w_opt, C), w_opt)
@@ -79,8 +78,8 @@ def Markowitz(dailyReturns, r, C):
             w_s = w_opt
     return w_s
 
-def objFunc(w, r, C, tau, regularization_term):
-    return tau * np.dot(np.dot(w, C), w) - np.dot(w, r) + regularization_term
+def objFunc(w, r, C, tau, regularization_strength):
+    return markowitz_objective(w, r, C, tau, regularization_strength)
 
 def getReturnCovariance(dailyReturns):
     numData, numAsset = dailyReturns.shape

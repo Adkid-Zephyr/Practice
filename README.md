@@ -1,7 +1,28 @@
-# Practice
-This is a package of different attempts.
+# Quantitative strategy library
 
-Run with joinquant.
+Research strategies for JoinQuant. These scripts are prototypes, not investment
+advice. Platform APIs such as `history`, `order_target_value`, and `jqdata` are
+provided by JoinQuant and are therefore not installed by this repository.
+
+| File | Strategy |
+|---|---|
+| `etf_rotation.py` | Momentum-ranked ETF rotation with drawdown suspension |
+| `markowitz_etf_optimization.py` | Long-only mean-variance ETF allocation |
+| `multi_factor.py` | Fundamental multi-factor stock selection |
+| `low_pe_high_dividend.py` | Low-PE, dividend-focused stock selection |
+
+The former `Micro_cap_2022_High_Dividend` file was removed because it was an
+accidental byte-for-byte duplicate of the Markowitz strategy, not a micro-cap
+implementation.
+
+Pure numerical helpers and regression tests can be run locally:
+
+```bash
+python -m pip install -r requirements-dev.txt
+python -m unittest discover -s tests -v
+```
+
+Run the strategy entry points with JoinQuant.
 
 local back-testing framework developing...
 

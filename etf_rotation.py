@@ -1,6 +1,4 @@
 import numpy as np
-import pandas as pd
-import math
 import datetime
 import requests
 import json
@@ -144,4 +142,86 @@ def trade(context):
         trade_msg += "📉 卖出决策：\n"
         for etf in sell_list:
             position = context.portfolio.positions[etf]
-            returns = (position.price/position.avg_cost - 1) * 100
+            returns = (position.price / position.avg_cost - 1) * 100
+            trade_msg += (
+                f"  • {g.etf_names.get(etf, etf)}({etf})，"
+                f"持仓收益 {returns:.2f}%\n"
+            )
+        trade_msg += "-" * 20 + "\n"
+
+    buy_list = [etf for etf in target_list if etf not in hold_list]
+    if buy_list:
+        trade_msg += "📈 买入候选：\n"
+        for etf in buy_list:
+            status = "暂停期，跳过" if etf in g.suspended_etfs else "允许买入"
+            trade_msg += f"  • {g.etf_names.get(etf, etf)}({etf})：{status}\n"
+    send_dingding(trade_msg)
+
+
+def momentum_score(close, volume):
+    """Return a leakage-free momentum score from trailing observations."""
+    prices = np.asarray(close, dtype=float)
+    volumes = np.asarray(volume, dtype=float)
+    if len(prices) < 10 or len(prices) != len(volumes) or np.any(prices <= 0):
+        return float("-inf")
+
+    x = np.arange(len(prices), dtype=float)
+    slope, intercept = np.polyfit(x, np.log(prices), 1)
+    fitted = slope * x + intercept
+    residual = np.sum((np.log(prices) - fitted) ** 2)
+    total = np.sum((np.log(prices) - np.log(prices).mean()) ** 2)
+    r_squared = 1.0 - residual / total if total > 0 else 0.0
+    annualized_trend = np.expm1(slope * 250)
+
+    daily_returns = np.diff(prices) / prices[:-1]
+    volatility = np.std(daily_returns, ddof=1) * np.sqrt(250)
+    short_momentum = prices[-1] / prices[-6] - 1.0
+    medium_momentum = prices[-1] / prices[-11] - 1.0
+    volume_trend = volumes[-5:].mean() / max(volumes[:5].mean(), 1.0) - 1.0
+
+    risk_adjusted = annualized_trend / max(volatility, 1e-6)
+    return float(
+        0.45 * annualized_trend * max(r_squared, 0.0)
+        + 0.25 * risk_adjusted
+        + 0.15 * short_momentum
+        + 0.10 * medium_momentum
+        + 0.05 * volume_trend
+    )
+
+
+def get_rank(etf_pool, context):
+    del context
+    ranked = []
+    current_data = get_current_data()
+    for etf in etf_pool:
+        if etf in g.suspended_etfs or current_data[etf].paused:
+            continue
+        history_frame = attribute_history(etf, g.m_days, "1d", ["close", "volume"])
+        score = momentum_score(history_frame["close"], history_frame["volume"])
+        if np.isfinite(score):
+            ranked.append((score, etf))
+    ranked.sort(reverse=True)
+    return [etf for _, etf in ranked]
+
+
+def log_portfolio(context):
+    log.info(
+        "账户总值 %.2f，可用现金 %.2f，持仓数 %d",
+        context.portfolio.total_value,
+        context.portfolio.available_cash,
+        len(context.portfolio.positions),
+    )
+
+
+def send_dingding(message):
+    if not g.dingding_url:
+        return
+    try:
+        response = requests.post(
+            g.dingding_url,
+            json={"msgtype": "text", "text": {"content": message}},
+            timeout=5,
+        )
+        response.raise_for_status()
+    except requests.RequestException as exc:
+        log.warning("钉钉通知发送失败: %s", exc)
